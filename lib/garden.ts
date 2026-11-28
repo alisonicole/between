@@ -10,8 +10,20 @@ export interface Plant {
   icon: string;
   color: string;
   why?: string;
-  tends: string[]; // dates (YYYY-MM-DD) tended
+  tends: string[]; // dates (YYYY-MM-DD) tended; for a keeping plant, days confirmed kept
   rests: string[]; // dates marked as rest days
+  /** "tend" (do it today, the default) or "keep" (keep from doing it, like weed-free). */
+  kind?: "tend" | "keep";
+  /** Keeping plants: the first day kept. Every day from here counts unless a slip says otherwise. */
+  since?: string;
+  /** Keeping plants: slips, kept honestly. A rain day is a slip covered by a reserve, so the run holds. */
+  slips?: Slip[];
+}
+
+export interface Slip {
+  date: string;
+  note: string;
+  rain: boolean;
 }
 
 export interface CheckinSlot {
@@ -165,14 +177,17 @@ export const isMorning = (hour: number) => hour < 15;
 // ---- Growth: cumulative care, never shrinks ----------------------------------
 
 const THRESH = [0, 1, 3, 6, 10, 15, 21, 28];
-export const careCount = (p: Plant) => (p.tends || []).length + (p.rests || []).length;
-export function stageOf(p: Plant): number {
-  const c = careCount(p);
+/** Care so far. A keeping plant needs today to count its days kept. */
+export const careCount = (p: Plant, today?: string) =>
+  isKeep(p) ? (today ? keepStats(p, today).daysKept : (p.tends || []).length) : (p.tends || []).length + (p.rests || []).length;
+export function stageOf(p: Plant, today?: string): number {
+  const c = careCount(p, today);
   let s = 0;
   THRESH.forEach((t, i) => { if (c >= t) s = i; });
   return s;
 }
-export const tendedToday = (p: Plant, today: string) => (p.tends || []).includes(today) || (p.rests || []).includes(today);
+export const tendedToday = (p: Plant, today: string) =>
+  isKeep(p) ? !(p.slips || []).some((x) => x.date === today) : (p.tends || []).includes(today) || (p.rests || []).includes(today);
 
 function withPlant(g: Garden, id: string, fn: (p: Plant) => Plant): Garden {
   return { ...g, plants: g.plants.map((p) => (p.id === id ? fn({ ...p, tends: [...(p.tends || [])], rests: [...(p.rests || [])] }) : p)) };
@@ -181,7 +196,7 @@ function withPlant(g: Garden, id: string, fn: (p: Plant) => Plant): Garden {
 /** Tap: tend, or untend if already tended today. Returns the toast to show. */
 export function toggleTend(g: Garden, id: string, today: string, pick: (a: string[]) => string = (a) => a[0]): { garden: Garden; message: string | null } {
   const before = g.plants.find((p) => p.id === id);
-  if (!before) return { garden: g, message: null };
+  if (!before || isKeep(before)) return { garden: g, message: null };
   const stage0 = stageOf(before);
   let message: string | null = null;
   const garden = withPlant(g, id, (p) => {
@@ -201,7 +216,7 @@ export function toggleTend(g: Garden, id: string, today: string, pick: (a: strin
 /** Press and hold: a rest day counts as tending. */
 export function toggleRest(g: Garden, id: string, today: string): { garden: Garden; message: string | null } {
   const p0 = g.plants.find((p) => p.id === id);
-  if (!p0 || (p0.tends || []).includes(today)) return { garden: g, message: null };
+  if (!p0 || isKeep(p0) || (p0.tends || []).includes(today)) return { garden: g, message: null };
   let message: string | null = null;
   const garden = withPlant(g, id, (p) => {
     if (p.rests.includes(today)) p.rests = p.rests.filter((d) => d !== today);
@@ -259,6 +274,157 @@ export function helpPeople(plan: SafetyPlan): Person[] {
   return lines(plan.help).map(parsePerson).concat(lines(plan.pros).map(parsePerson).filter((p) => p.tel !== "988"));
 }
 
+// ---- Keeping plants: days kept, never a reset to zero ---------------------------
+// Research notes live in the PRD ("Habit tracker design"). The short version:
+// count days kept rather than an unbroken run, keep slips honest but gentle,
+// and let a few rain days protect the run at the cost of one line of reflection.
+
+export const RAIN_DAYS = 2; // per rolling 30 days
+const RAIN_WINDOW = 30;
+
+export const KEEP_SEEDS: { id: string; name: string; icon: string; color: string; why: string }[] = [
+  { id: "weedfree", name: "weed-free", icon: "🍃", color: "#6E9E8A", why: "Every day kept is yours, whatever happens next." },
+  { id: "sober", name: "sober", icon: "🌱", color: "#7A9E6E", why: "Every day kept is yours, whatever happens next." },
+  { id: "smokefree", name: "smoke-free", icon: "🌬", color: "#7A9BB5", why: "Every day kept is yours, whatever happens next." },
+  { id: "noscroll", name: "no late scrolling", icon: "🌙", color: "#5C6B8A", why: "Every day kept is yours, whatever happens next." },
+];
+
+export const isKeep = (p: Plant) => p.kind === "keep";
+
+function addDays(d: string, n: number): string {
+  const [y, m, dd] = d.split("-").map(Number);
+  const t = new Date(y, m - 1, dd + n);
+  return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+}
+
+export interface KeepStats {
+  daysKept: number; // every day from `since` through today, minus every slip (rain days included: honest)
+  run: number; // days since the last slip that wasn't covered by a rain day
+  slips: number;
+  rainLeft: number;
+  keptLast28: number;
+  daysLast28: number;
+}
+
+export function keepStats(p: Plant, today: string): KeepStats {
+  const since = p.since || today;
+  const slips = (p.slips || []).filter((x) => x.date >= since && x.date <= today);
+  const total = Math.max(0, daysBetween(since, today) + 1);
+  const hard = slips.filter((x) => !x.rain).map((x) => x.date).sort();
+  const lastHard = hard[hard.length - 1];
+  const runStart = lastHard ? addDays(lastHard, 1) : since;
+  const runDays = Math.max(0, daysBetween(runStart, today) + 1);
+  const rainsInRun = slips.filter((x) => x.rain && x.date >= runStart).length;
+  const from28 = addDays(today, -27) > since ? addDays(today, -27) : since;
+  const days28 = Math.max(0, daysBetween(from28, today) + 1);
+  return {
+    daysKept: total - slips.length,
+    run: runDays - rainsInRun,
+    slips: slips.length,
+    rainLeft: rainLeft(p, today),
+    keptLast28: days28 - slips.filter((x) => x.date >= from28).length,
+    daysLast28: days28,
+  };
+}
+
+export function rainLeft(p: Plant, today: string): number {
+  const from = addDays(today, -(RAIN_WINDOW - 1));
+  return Math.max(0, RAIN_DAYS - (p.slips || []).filter((x) => x.rain && x.date >= from && x.date <= today).length);
+}
+
+export function addKeepPlant(g: Garden, seed: { id: string; name: string; icon: string; color: string; why?: string }, since: string): Garden {
+  const base = seed.id || seed.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let id = base, i = 2;
+  while (g.plants.some((p) => p.id === id)) id = `${base}-${i++}`;
+  return { ...g, plants: [...g.plants, { ...seed, id, kind: "keep", since, tends: [], rests: [], slips: [] }] };
+}
+
+export const SLIP_WORDS = "A stone on the path. You’re still on it.";
+export const RAIN_WORDS = "A rain day. Your run holds.";
+
+/** Record a slip on a keeping plant. A rain day needs a reserve and a line of reflection. */
+export function logSlip(g: Garden, id: string, date: string, note: string, useRain: boolean): { garden: Garden; message: string | null } {
+  const p = g.plants.find((x) => x.id === id);
+  if (!p || !isKeep(p)) return { garden: g, message: null };
+  const rain = useRain && note.trim().length > 0 && rainLeft(p, date) > 0;
+  const slips = (p.slips || []).filter((x) => x.date !== date).concat({ date, note: note.trim(), rain });
+  return {
+    garden: { ...g, plants: g.plants.map((x) => (x.id === id ? { ...x, slips, tends: x.tends.filter((d) => d !== date) } : x)) },
+    message: rain ? RAIN_WORDS : SLIP_WORDS,
+  };
+}
+
+export function undoSlip(g: Garden, id: string, date: string): Garden {
+  return { ...g, plants: g.plants.map((x) => (x.id === id ? { ...x, slips: (x.slips || []).filter((s) => s.date !== date) } : x)) };
+}
+
+/** Evening confirmation for a keeping plant. Counting doesn't depend on it; it just says "yes, today too". */
+export function confirmKept(g: Garden, id: string, today: string): Garden {
+  return {
+    ...g,
+    plants: g.plants.map((x) => (x.id === id && isKeep(x) && !x.tends.includes(today)
+      ? { ...x, tends: [...x.tends, today], slips: (x.slips || []).filter((s) => s.date !== today) }
+      : x)),
+  };
+}
+
+// ---- The path: short chapters, one milestone at a time --------------------------
+
+export const PATH = [3, 7, 14, 30, 60, 90, 180, 365];
+
+export interface Chapter {
+  from: number; // count where this chapter starts
+  to: number; // the landmark it ends at
+  step: number; // steps taken inside the chapter
+  size: number; // steps in the chapter
+  showLeft: boolean; // near the landmark, show what's left; early on, what's done
+}
+
+export function chapterOf(count: number): Chapter {
+  let from = 0;
+  for (const to of PATH) {
+    if (count < to) return { from, to, step: count - from, size: to - from, showLeft: (count - from) / (to - from) >= 0.5 };
+    from = to;
+  }
+  const to = from + 365 * Math.ceil((count - from + 1) / 365);
+  const start = to - 365;
+  return { from: start, to, step: count - start, size: 365, showLeft: (count - start) / 365 >= 0.5 };
+}
+
+export function chapterWords(c: Chapter, kind: "tend" | "keep"): string {
+  const unit = kind === "keep" ? "day" : "time";
+  const left = c.size - c.step;
+  if (c.showLeft) return `${left} more ${unit}${left === 1 ? "" : "s"} to ${c.to}`;
+  return c.step === 0 ? `A new stretch of path, toward ${c.to}` : `${c.step} ${unit}${c.step === 1 ? "" : "s"} into this stretch`;
+}
+
+export function plantMilestoneText(p: Plant, d: number): string {
+  if (isKeep(p)) {
+    const words: Record<number, string> = {
+      3: `Three days ${p.name}. Something is taking root.`,
+      7: `A week ${p.name}. That is real, and it is yours.`,
+      14: `Two weeks ${p.name}. You are someone who keeps this.`,
+      30: `Thirty days ${p.name}. This is something you keep.`,
+      60: `Sixty days ${p.name}. You kept choosing it, one day at a time.`,
+      90: `Ninety days ${p.name}. A whole season, kept.`,
+      180: `Half a year ${p.name}. Look at the path behind you.`,
+      365: `A year ${p.name}. Every one of those days is yours.`,
+    };
+    return words[d] || `${d} days ${p.name}. Every one of them is yours.`;
+  }
+  return d <= 7 ? `You’ve tended ${p.name} ${d} times. Something is taking root.` : `You’ve tended ${p.name} ${d} times. This is part of how you care for yourself now.`;
+}
+
+/** The highest landmark a plant has reached that hasn't been celebrated yet. */
+export function plantMilestone(p: Plant, today: string, seen: string[]): { key: string; d: number } | null {
+  const c = careCount(p, today);
+  const reached = PATH.filter((d) => c >= d);
+  const d = reached[reached.length - 1];
+  if (!d) return null;
+  const key = `p${d}:${p.id}`;
+  return seen.includes(key) ? null : { key, d };
+}
+
 // ---- Bird letters ------------------------------------------------------------
 
 export type Letter =
@@ -273,6 +439,10 @@ export function pendingLetter(g: Garden, today: string): Letter | null {
   const n = g.days.length;
   const ms = Object.keys(MILESTONES).map(Number).find((d) => n >= d && !g.seen.includes("m" + d));
   if (ms) return { type: "milestone", key: "m" + ms, text: MILESTONES[ms] };
+  for (const p of g.plants) {
+    const pm = plantMilestone(p, today, g.seen);
+    if (pm) return { type: "milestone", key: pm.key, text: plantMilestoneText(p, pm.d) };
+  }
   const age = g.gardenStart ? daysBetween(g.gardenStart, today) : 0;
   const wk = Math.floor(age / 7);
   if (wk >= 1 && !g.seen.includes("w" + wk) && g.plants.length < 9) return { type: "seed", key: "w" + wk };
@@ -284,7 +454,10 @@ export function pendingLetter(g: Garden, today: string): Letter | null {
 }
 
 export function letterOpened(g: Garden, key: string, today: string): Garden {
-  return { ...g, seen: [...g.seen, key], birdSeen: { ...g.birdSeen, [today]: true }, birdDay: today };
+  // A plant landmark also marks the smaller ones before it, so nobody gets a backlog of letters.
+  const m = key.match(/^p(\d+):(.+)$/);
+  const keys = m ? PATH.filter((d) => d <= Number(m[1])).map((d) => `p${d}:${m[2]}`) : [key];
+  return { ...g, seen: [...g.seen, ...keys.filter((k) => !g.seen.includes(k))], birdSeen: { ...g.birdSeen, [today]: true }, birdDay: today };
 }
 
 // ---- Calendar reminders (.ics) -----------------------------------------------
@@ -327,7 +500,7 @@ export function fromSecondWindBackup(raw: unknown): { garden: Garden; name: stri
     gardenOnboarded: Boolean(d.onboarded),
     bird: typeof d.bird === "string" ? d.bird : "",
     gardenStart: typeof d.startDate === "string" ? d.startDate : null,
-    plants: arr<Plant>(d.plants, []).map((p) => ({ ...p, tends: arr(p.tends, []), rests: arr(p.rests, []) })),
+    plants: arr<Plant>(d.plants, []).map((p) => ({ ...p, tends: arr(p.tends, []), rests: arr(p.rests, []), ...(p.kind === "keep" ? { slips: arr(p.slips, []) } : {}) })),
     days: arr<string>(d.days, []),
     checkins: obj(d.checkins, {}),
     hardy: arr<string>(d.hardy, []),
@@ -350,6 +523,7 @@ export interface WeekSummary {
   hardDays: number;
   daysTended: number;
   moods: { date: string; mood: number }[];
+  keeping: { name: string; kept: number; days: number; slips: number }[];
 }
 
 /** Check-ins and tending since a date (the last session), for the Before view. */
@@ -366,7 +540,13 @@ export function summarizeSince(g: Garden, since: string | null, today: string): 
     });
   });
   const tended = new Set<string>();
-  g.plants.forEach((p) => [...(p.tends || []), ...(p.rests || [])].filter(inRange).forEach((d) => tended.add(d)));
+  g.plants.filter((p) => !isKeep(p)).forEach((p) => [...(p.tends || []), ...(p.rests || [])].filter(inRange).forEach((d) => tended.add(d)));
+  const keeping = g.plants.filter(isKeep).map((p) => {
+    const start = [p.since || today, since || p.since || today].sort()[1];
+    const days = Math.max(0, daysBetween(start, today) + 1);
+    const slips = (p.slips || []).filter((x) => x.date >= start && x.date <= today).length;
+    return { name: p.name, kept: days - slips, days, slips };
+  });
   const avg = moods.length ? Math.round((moods.reduce((s, m) => s + m.mood, 0) / moods.length) * 10) / 10 : null;
-  return { checkins, averageMood: avg, hardDays: g.hardy.filter(inRange).length, daysTended: tended.size, moods };
+  return { checkins, averageMood: avg, hardDays: g.hardy.filter(inRange).length, daysTended: tended.size, moods, keeping };
 }

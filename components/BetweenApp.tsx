@@ -12,6 +12,7 @@ import {
 } from "@/lib/between";
 import {
   addSeed, blankGarden, letterOpened, markShowedUp, recordCheckin, toggleRest, toggleTend,
+  addKeepPlant, confirmKept, logSlip, undoSlip,
   type Garden,
 } from "@/lib/garden";
 import { blankDraft, loadUserState, refreshUserState, saveUserState, type UserState } from "@/lib/userState";
@@ -23,7 +24,7 @@ import { GreenhouseTab, readBackupFile, type GardenApi } from "./GreenhouseTab";
 import { SessionsTab, type SessionView, type SessionsApi } from "./SessionsTab";
 import { YouTab } from "./YouTab";
 import { Onboarding } from "./Onboarding";
-import { Breathe, CheckIn, HelpNow, LetterSheet, PlanSheet, type SheetKind } from "./garden/Sheets";
+import { AddKeepSheet, Breathe, CheckIn, HelpNow, KeepSheet, LetterSheet, PlanSheet, type SheetKind } from "./garden/Sheets";
 import { ErrorBanner, Sheet, Toast, downloadFile, formatLongDate } from "./ui";
 
 type Tab = "home" | "journal" | "greenhouse" | "sessions" | "you";
@@ -450,9 +451,23 @@ export function BetweenApp({ onSignOut }: { onSignOut: () => void }) {
                 const on = p.tends.includes(today);
                 return { ...g, plants: g.plants.map((x) => (x.id === id ? { ...x, tends: on ? x.tends.filter((d) => d !== today) : [...x.tends, today], rests: on ? x.rests : x.rests.filter((d) => d !== today) } : x)) };
               }),
+              confirmKept: (id) => updateGarden((g) => confirmKept(g, id, today)),
+              slip: (id, d, n, r) => updateGarden((g) => { const x = logSlip(g, id, d, n, r); if (x.message) setToast(x.message); return x.garden; }),
               addJar: (t) => updateGarden((g) => ({ ...g, jar: [{ date: today, text: t }, ...g.jar] })),
               record: (slot, ci) => updateGarden((g) => recordCheckin(g, today, slot, ci, Date.now())),
             }} />
+          )}
+          {sheet.kind === "keep" && (() => {
+            const p = us.plants.find((x) => x.id === sheet.id);
+            return p ? (
+              <KeepSheet plant={p} today={today} open={open}
+                onSlip={(d, n, r) => updateGarden((g) => { const x = logSlip(g, p.id, d, n, r); if (x.message) setToast(x.message); return x.garden; })}
+                onUndo={(d) => updateGarden((g) => undoSlip(g, p.id, d), "That day is back.")}
+                onRemove={() => { updateGarden((g) => ({ ...g, plants: g.plants.filter((x) => x.id !== p.id) })); setSheet(null); }} />
+            ) : null;
+          })()}
+          {sheet.kind === "addKeep" && (
+            <AddKeepSheet garden={us} today={today} onAdd={(seed, since) => { updateGarden((g) => addKeepPlant(g, seed, since), `${seed.name} is planted.`); setSheet(null); }} />
           )}
           {sheet.kind === "letter" && (
             <LetterSheet letter={sheet.letter} bird={us.bird} garden={us}

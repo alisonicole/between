@@ -2,7 +2,7 @@
 
 /** Second Wind's illustrations, ported from its plantSVG/birdSVG/greenhouseFrame/winterBloom. */
 import React from "react";
-import { stageOf, type Plant } from "@/lib/garden";
+import { chapterOf, chapterWords, isKeep, careCount, stageOf, type Plant } from "@/lib/garden";
 
 function shade(hex: string) {
   const n = parseInt(hex.slice(1), 16);
@@ -10,8 +10,8 @@ function shade(hex: string) {
   return `rgb(${r},${g},${b})`;
 }
 
-export function PlantArt({ plant }: { plant: Plant }) {
-  const st = stageOf(plant), c = plant.color;
+export function PlantArt({ plant, today }: { plant: Plant; today?: string }) {
+  const st = stageOf(plant, today), c = plant.color;
   const H = [0, 9, 17, 25, 33, 39, 45, 50][st];
   const top = 84 - H;
   const leaves: React.ReactNode[] = [];
@@ -98,5 +98,47 @@ export function BoxBreath() {
       <rect x="10" y="10" width="100" height="100" rx="6" fill="none" stroke="#f3e8ff" strokeWidth="4" />
       <path className="trace" pathLength={100} d="M10 110 L10 10 L110 10 L110 110 Z" fill="none" stroke="#9333ea" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
+  );
+}
+
+/**
+ * One stretch of a plant's path: a stepping-stone trail to the next landmark.
+ * `fresh` plays a small arrival on today's step (the evening payoff).
+ */
+export function PathTrail({ plant, today, fresh = false, compact = false }: { plant: Plant; today: string; fresh?: boolean; compact?: boolean }) {
+  const count = careCount(plant, today);
+  const ch = chapterOf(count);
+  const kind = isKeep(plant) ? "keep" : "tend";
+  const n = Math.min(ch.size, 30); // long stretches draw as 30 stones, each a little more than a day
+  const done = Math.round((ch.step / ch.size) * n);
+  const W = 300, H = compact ? 34 : 46;
+  const pt = (i: number) => {
+    const x = 10 + ((W - 44) * i) / Math.max(1, n - 1);
+    const y = H / 2 + Math.sin((i / Math.max(1, n - 1)) * Math.PI * 2) * (compact ? 5 : 8);
+    return [x, y];
+  };
+  const r = n > 14 ? 3.2 : 5;
+  const [fx, fy] = [W - 18, H / 2];
+  return (
+    <div className="path">
+      <div className="path-head">
+        <span>{plant.icon} {plant.name}</span>
+        <span className="path-words">{chapterWords(ch, kind)}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: "auto", maxHeight: H * 1.6 }} role="img" aria-label={`${plant.name}: ${ch.step} of ${ch.size} steps toward ${ch.to}`}>
+        <path d={Array.from({ length: n }, (_, i) => `${i ? "L" : "M"}${pt(i).join(" ")}`).join(" ") + ` L${fx - 4} ${fy}`} fill="none" stroke="#e9d5ff" strokeWidth="1.5" strokeDasharray="2 4" strokeLinecap="round" />
+        {Array.from({ length: n }, (_, i) => {
+          const [x, y] = pt(i);
+          const on = i < done;
+          const last = fresh && on && i === done - 1;
+          return <circle key={i} cx={x} cy={y} r={r} className={last ? "step-new" : undefined} fill={on ? plant.color : "#ede9fe"} stroke={on ? "none" : "#ddd6fe"} strokeWidth="1" />;
+        })}
+        <g transform={`translate(${fx} ${fy})`}>
+          <path d="M-1 8 V-10" stroke="#B8935A" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M0 -10 l11 4 l-11 4z" fill={plant.color} />
+          <text x="0" y="20" textAnchor="middle" fontSize="10" fill="#7c3aed">{ch.to}</text>
+        </g>
+      </svg>
+    </div>
   );
 }

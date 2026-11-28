@@ -2,10 +2,10 @@
 
 import React, { useRef, useState } from "react";
 import {
-  daysBetween, fromSecondWindBackup, greeting, isMorning, pendingLetter, planIsUsable, QUOTES, STARTER,
+  daysBetween, fromSecondWindBackup, greeting, isKeep, isMorning, keepStats, pendingLetter, planIsUsable, QUOTES, STARTER,
   stageOf, tendedToday, upcomingAppts, type Appointment, type Garden, type Plant,
 } from "@/lib/garden";
-import { Bird, GreenhouseFrame, PlantArt, WinterBloom } from "./garden/Art";
+import { Bird, GreenhouseFrame, PathTrail, PlantArt, WinterBloom } from "./garden/Art";
 import { chip, PlanForm, type SheetKind } from "./garden/Sheets";
 import { S, fmtShortDate, fmtTime } from "./ui";
 
@@ -23,7 +23,19 @@ export interface GardenApi {
 
 const serif: React.CSSProperties = { fontFamily: "var(--font-serif)" };
 
-export function PlantTile({ plant, today, onTend, onRest }: { plant: Plant; today: string; onTend: () => void; onRest: () => void }) {
+function KeepTile({ plant, today, onOpen }: { plant: Plant; today: string; onOpen: () => void }) {
+  const k = keepStats(plant, today);
+  return (
+    <button className="plant" aria-label={`${plant.name}: ${k.daysKept} ${k.daysKept === 1 ? "day" : "days"} kept`} data-plant={plant.id} onClick={onOpen}>
+      <PlantArt plant={plant} today={today} />
+      <span className="name">{plant.icon} {plant.name}</span>
+      <span className="state">{k.daysKept} {k.daysKept === 1 ? "day" : "days"} kept</span>
+    </button>
+  );
+}
+
+export function PlantTile({ plant, today, onTend, onRest, onOpen }: { plant: Plant; today: string; onTend: () => void; onRest: () => void; onOpen?: () => void }) {
+  if (isKeep(plant)) return <KeepTile plant={plant} today={today} onOpen={onOpen || (() => {})} />;
   const t = tendedToday(plant, today), rest = (plant.rests || []).includes(today);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const long = useRef(false);
@@ -86,7 +98,7 @@ export function GreenhouseTab({ api, onImportClick }: { api: GardenApi; onImport
           </button>
         )}
         <div className="plants">
-          {g.plants.map((p) => <PlantTile key={p.id} plant={p} today={today} onTend={() => api.tend(p.id)} onRest={() => api.rest(p.id)} />)}
+          {g.plants.map((p) => <PlantTile key={p.id} plant={p} today={today} onTend={() => api.tend(p.id)} onRest={() => api.rest(p.id)} onOpen={() => api.open({ kind: "keep", id: p.id })} />)}
         </div>
         {g.hardy.length > 0 && (
           <div className="hardy">
@@ -96,6 +108,21 @@ export function GreenhouseTab({ api, onImportClick }: { api: GardenApi; onImport
         )}
       </div>
       <p style={{ fontSize: "13px", color: "#7c3aed", textAlign: "center", margin: 0 }}>Tap a plant when you’ve done it. Press and hold for a rest day.</p>
+
+      <div style={{ ...S.soft, padding: "16px 20px" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+          <div style={{ ...serif, fontSize: "22px", color: "#581c87" }}>Your paths</div>
+          <span style={{ fontSize: "12px", color: "#7c3aed" }}>A step lands each evening</span>
+        </div>
+        {g.plants.map((p) => (
+          <button key={p.id} onClick={() => isKeep(p) && api.open({ kind: "keep", id: p.id })} style={{ display: "block", width: "100%", background: "none", border: "none", padding: 0, textAlign: "left", cursor: isKeep(p) ? "pointer" : "default" }}>
+            <PathTrail plant={p} today={today} compact />
+          </button>
+        ))}
+        <button style={{ ...S.ghost, width: "100%", marginTop: "12px", borderRadius: "100px", fontSize: "14px", padding: "10px" }} onClick={() => api.open({ kind: "addKeep" })}>
+          + Add something to keep
+        </button>
+      </div>
 
       <CheckinCard slot={slot} done={done} onBegin={() => api.open({ kind: "checkin", slot })} />
 

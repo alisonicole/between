@@ -174,7 +174,7 @@ function Before({ api, goAfter }: { api: SessionsApi; goAfter: () => void }) {
 
 function SinceLastSession({ api, since }: { api: SessionsApi; since: string | null }) {
   const s = summarizeSince(api.us, since, api.today);
-  if (!s.checkins && !s.daysTended) return null;
+  if (!s.checkins && !s.daysTended && !s.keeping.length) return null;
   const moodLabel = (n: number) => MOODS.find(([m]) => m === Math.round(n))?.[1] ?? "";
   return (
     <div style={{ ...S.prep, padding: "24px 28px" }}>
@@ -185,6 +185,7 @@ function SinceLastSession({ api, since }: { api: SessionsApi; since: string | nu
           [s.averageMood !== null ? `${s.averageMood}` : "—", s.averageMood !== null ? `average mood (${moodLabel(s.averageMood)})` : "average mood"],
           [String(s.daysTended), s.daysTended === 1 ? "day tended" : "days tended"],
           [String(s.hardDays), s.hardDays === 1 ? "hard day" : "hard days"],
+          ...s.keeping.map((k) => [`${k.kept}/${k.days}`, `days ${k.name}`]),
         ].map(([n, l]) => (
           <div key={l} style={{ flex: "1 1 110px", padding: "10px 12px", background: "rgba(237,233,254,0.5)", borderRadius: "10px", border: "1px solid rgba(147,51,234,0.1)" }}>
             <div style={{ fontSize: "20px", fontWeight: 500, color: "#581c87", fontFamily: "var(--font-serif)" }}>{n}</div>

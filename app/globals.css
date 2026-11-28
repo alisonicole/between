@@ -161,6 +161,16 @@ input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 .trace { stroke-dasharray: 100; stroke-dashoffset: 100; animation: trace 16s linear infinite; }
 @keyframes trace { to { stroke-dashoffset: 0; } }
 
+/* ---- Paths (one stretch per plant, to its next landmark) ---- */
+.path { padding: 6px 0 2px; }
+.path + .path { border-top: 1px solid #f3e8ff; }
+.path-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; color: var(--heading); }
+.path-words { font-size: 12px; color: var(--secondary); text-align: right; }
+.path svg { overflow: visible; display: block; }
+.step-new { transform-box: fill-box; transform-origin: center; animation: step-in 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both; }
+@keyframes step-in { 0% { transform: scale(0); opacity: 0; } 60% { transform: scale(1.7); opacity: 1; } 100% { transform: scale(1); } }
+.landmark { animation: fadeIn 0.8s ease 1.2s both; }
+
 @media (prefers-reduced-motion: reduce) {
-  .sway, .bob, .bird-wrap .bob, .bird-wrap.arrive, .drop.go { animation: none; }
+  .sway, .bob, .bird-wrap .bob, .bird-wrap.arrive, .drop.go, .step-new, .landmark { animation: none; }
 }

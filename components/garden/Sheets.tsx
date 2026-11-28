@@ -3,10 +3,10 @@
 /** Second Wind's sheets, ported with its wording, in Between's look. */
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  helpPeople, lines, MOODS, NEW_SEEDS, PLAN_SECTIONS, parsePerson, SMALL_THINGS,
-  type Garden, type Letter, type PlanKey, type SafetyPlan,
+  careCount, chapterOf, helpPeople, isKeep, KEEP_SEEDS, keepStats, lines, MOODS, NEW_SEEDS, PLAN_SECTIONS, parsePerson, PATH,
+  RAIN_DAYS, SMALL_THINGS, type Garden, type Letter, type Plant, type PlanKey, type SafetyPlan,
 } from "@/lib/garden";
-import { BoxBreath } from "./Art";
+import { BoxBreath, PathTrail, PlantArt } from "./Art";
 import { S, fmtShortDate } from "../ui";
 
 export type SheetKind =
@@ -14,7 +14,9 @@ export type SheetKind =
   | { kind: "plan" }
   | { kind: "breathe" }
   | { kind: "checkin"; slot: "am" | "pm" }
-  | { kind: "letter"; letter: Letter };
+  | { kind: "letter"; letter: Letter }
+  | { kind: "keep"; id: string }
+  | { kind: "addKeep" };
 
 const serif: React.CSSProperties = { fontFamily: "var(--font-serif)" };
 const h2: React.CSSProperties = { ...serif, fontSize: "26px", fontWeight: 400, color: "#581c87", margin: "0 0 6px" };
@@ -162,6 +164,8 @@ export interface CheckinApi {
   garden: Garden;
   today: string;
   toggleBasic: (id: string) => void;
+  confirmKept: (id: string) => void;
+  slip: (id: string, date: string, note: string, rain: boolean) => void;
   addJar: (text: string) => void;
   record: (slot: "am" | "pm", ci: { mood: number | null; small: string | null }) => void;
   open: (s: SheetKind) => void;
@@ -178,7 +182,8 @@ function pickN<T>(a: T[], n: number): T[] {
 }
 
 export function CheckIn({ slot, api }: { slot: "am" | "pm"; api: CheckinApi }) {
-  const steps = slot === "am" ? ["mood", "basics", "small", "close"] : ["basics", "good", "mood", "close"];
+  const keeps = api.garden.plants.filter(isKeep);
+  const steps = slot === "am" ? ["mood", "basics", "small", "close"] : ["basics", ...(keeps.length ? ["keep"] : []), "good", "mood", "path", "close"];
   const basics = slot === "am" ? ["water", "meds", "dressed"] : ["meds", "shower", "outside", "ate"];
   const [step, setStep] = useState(0);
   const [mood, setMood] = useState<number | null>(null);
@@ -228,6 +233,31 @@ export function CheckIn({ slot, api }: { slot: "am" | "pm"; api: CheckinApi }) {
         }) : <span style={S.muted}>No basics planted for now.</span>}
       </div>
       <button style={solidBtn} onClick={next}>Continue</button>
+    </div>
+  );
+
+  if (k === "keep") return (
+    <div>
+      <h2 style={h2}>What you’re keeping</h2>
+      <p style={{ ...S.muted, margin: 0 }}>Honest is the point. Either answer is okay.</p>
+      {keeps.map((p) => <KeepToday key={p.id} plant={p} api={api} />)}
+      <button style={{ ...solidBtn, marginTop: "14px" }} onClick={next}>Continue</button>
+    </div>
+  );
+
+  if (k === "path") return (
+    <div>
+      <h2 style={h2}>Today’s step</h2>
+      <p style={{ ...S.muted, margin: "0 0 10px" }}>Another stone on each path.</p>
+      <div style={{ ...S.soft, padding: "10px 16px" }}>
+        {api.garden.plants.map((p) => <PathTrail key={p.id} plant={p} today={api.today} fresh={careCount(p, api.today) > 0 && (isKeep(p) || p.tends.includes(api.today) || p.rests.includes(api.today))} />)}
+      </div>
+      {api.garden.plants.map((p) => {
+        const c = careCount(p, api.today);
+        const hit = PATH.includes(c) && (isKeep(p) || p.tends.includes(api.today) || p.rests.includes(api.today));
+        return hit ? <p key={p.id} className="landmark" style={{ ...serif, fontSize: "20px", color: "#581c87", margin: "14px 0 0" }}>{p.icon} {p.name} reached {c}. Your bird will bring a letter.</p> : null;
+      })}
+      <button style={{ ...solidBtn, marginTop: "16px" }} onClick={next}>Continue</button>
     </div>
   );
 
@@ -308,6 +338,138 @@ export function LetterSheet({ letter, bird, garden, onKeep, onPlant }: {
         {from}
       </div>
       <button style={solidBtn} onClick={onKeep}>Keep it</button>
+    </div>
+  );
+}
+
+// ---- Keeping plants ------------------------------------------------------------
+
+function SlipForm({ plant, today, onSave, onCancel }: { plant: Plant; today: string; onSave: (date: string, note: string, rain: boolean) => void; onCancel: () => void }) {
+  const [date, setDate] = useState(today);
+  const [note, setNote] = useState("");
+  const left = keepStats(plant, date).rainLeft;
+  const [rain, setRain] = useState(left > 0);
+  const needNote = rain && !note.trim();
+  return (
+    <div style={{ ...S.soft, padding: "14px 16px", marginTop: "10px" }}>
+      <p style={{ ...serif, fontSize: "19px", color: "#581c87", margin: "0 0 8px" }}>Thank you for being honest. That takes something.</p>
+      <label style={{ display: "block", fontSize: "13.5px", color: "#581c87" }}>Which day
+        <input type="date" max={today} min={plant.since} value={date} onChange={(e) => setDate(e.target.value || today)} style={{ ...S.input, marginTop: "4px" }} />
+      </label>
+      <label style={{ display: "block", fontSize: "13.5px", color: "#581c87", marginTop: "10px" }}>What was going on? <span style={{ color: "#7c3aed" }}>(a line is plenty)</span>
+        <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tired, a hard call, a party…" style={{ ...S.input, minHeight: "60px", marginTop: "4px" }} />
+      </label>
+      <label style={{ display: "flex", gap: "8px", alignItems: "flex-start", fontSize: "13.5px", color: "#581c87", marginTop: "10px", opacity: left ? 1 : 0.5 }}>
+        <input type="checkbox" checked={rain && left > 0} disabled={!left} onChange={(e) => setRain(e.target.checked)} style={{ marginTop: "3px" }} />
+        <span>Use a rain day, so your run holds. {left ? `${left} of ${RAIN_DAYS} left this month.` : "None left this month. They come back as the month rolls on."}</span>
+      </label>
+      {needNote && <p style={{ fontSize: "12.5px", color: "#7c3aed", margin: "6px 0 0" }}>A rain day asks for one line about what was going on.</p>}
+      <div style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+        <button style={softBtn} onClick={onCancel}>Cancel</button>
+        <button style={{ ...solidBtn, flex: 1, width: "auto", ...(needNote ? { opacity: 0.5 } : {}) }} disabled={needNote} onClick={() => onSave(date, note, rain && left > 0)}>Save</button>
+      </div>
+    </div>
+  );
+}
+
+function KeepToday({ plant, api }: { plant: Plant; api: CheckinApi }) {
+  const [slipping, setSlipping] = useState(false);
+  const slipped = (plant.slips || []).find((s) => s.date === api.today);
+  const kept = plant.tends.includes(api.today);
+  return (
+    <div style={{ margin: "14px 0 0" }}>
+      <div style={{ ...serif, fontSize: "19px", color: "#581c87" }}>{plant.icon} {plant.name} today?</div>
+      {slipping ? (
+        <SlipForm plant={plant} today={api.today} onCancel={() => setSlipping(false)} onSave={(d, n, r) => { api.slip(plant.id, d, n, r); setSlipping(false); }} />
+      ) : (
+        <div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+          <button aria-pressed={kept} style={{ ...chip(kept), flex: 1 }} onClick={() => api.confirmKept(plant.id)}>Kept it</button>
+          <button aria-pressed={Boolean(slipped)} style={{ ...chip(Boolean(slipped)), flex: 1 }} onClick={() => setSlipping(true)}>{slipped ? (slipped.rain ? "Rain day" : "A stone today") : "I had a slip"}</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function KeepSheet({ plant, today, onSlip, onUndo, onRemove, open }: {
+  plant: Plant; today: string;
+  onSlip: (date: string, note: string, rain: boolean) => void;
+  onUndo: (date: string) => void;
+  onRemove: () => void;
+  open: (s: SheetKind) => void;
+}) {
+  const [slipping, setSlipping] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const k = keepStats(plant, today);
+  const slips = (plant.slips || []).slice().sort((a, b) => b.date.localeCompare(a.date));
+  const ch = chapterOf(k.daysKept);
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <div style={{ width: "80px", flexShrink: 0 }}><PlantArt plant={plant} today={today} /></div>
+        <div>
+          <h2 style={{ ...h2, margin: 0 }}>{plant.icon} {plant.name}</h2>
+          <div style={{ ...serif, fontSize: "40px", color: "#581c87", lineHeight: 1.1 }}>{k.daysKept} <span style={{ fontSize: "20px" }}>{k.daysKept === 1 ? "day" : "days"} kept</span></div>
+          <div style={{ fontSize: "13px", color: "#7c3aed" }}>
+            {k.run === 0 ? "Tonight is a new page · " : k.run !== k.daysKept ? `This run: ${k.run} ${k.run === 1 ? "day" : "days"} · ` : ""}{k.keptLast28} of the last {k.daysLast28} days
+          </div>
+        </div>
+      </div>
+      <div style={{ ...S.soft, padding: "10px 16px", margin: "14px 0" }}><PathTrail plant={plant} today={today} /></div>
+      <p style={{ fontSize: "13.5px", color: "#581c87", margin: "0 0 4px" }}>
+        {plant.why || "Every day kept is yours, whatever happens next."} {ch.to - k.daysKept <= 3 ? `${ch.to} is close.` : ""}
+      </p>
+      {slipping ? (
+        <SlipForm plant={plant} today={today} onCancel={() => setSlipping(false)} onSave={(d, n, r) => { onSlip(d, n, r); setSlipping(false); }} />
+      ) : (
+        <button style={{ ...softBtn, width: "100%", marginTop: "10px" }} onClick={() => setSlipping(true)}>I had a slip</button>
+      )}
+      {slips.length > 0 && (
+        <div style={{ marginTop: "16px" }}>
+          <div style={{ fontSize: "12px", letterSpacing: "0.05em", textTransform: "uppercase", color: "#7c3aed", marginBottom: "4px" }}>Stones on the path</div>
+          {slips.map((s) => (
+            <div key={s.date} style={{ display: "flex", justifyContent: "space-between", gap: "10px", padding: "8px 0", borderBottom: "1px solid #f3e8ff", fontSize: "13.5px", color: "#581c87" }}>
+              <span>{fmtShortDate(s.date)}{s.rain ? " · rain day" : ""}{s.note ? <span style={{ color: "#7c3aed" }}> · {s.note}</span> : null}</span>
+              <button onClick={() => onUndo(s.date)} style={{ background: "none", border: "none", color: "#9333ea", cursor: "pointer", fontSize: "13px" }}>Undo</button>
+            </div>
+          ))}
+          <p style={{ ...S.muted, marginTop: "8px" }}>A slip is information, not a verdict. If today feels heavy, your plan is close.</p>
+          <button style={{ ...softBtn, width: "100%" }} onClick={() => open({ kind: "plan" })}>My safety plan</button>
+        </div>
+      )}
+      <div style={{ textAlign: "center", marginTop: "14px" }}>
+        {confirmRemove ? (
+          <span style={{ fontSize: "13px", color: "#581c87" }}>Remove {plant.name} and its history? <button onClick={onRemove} style={{ background: "none", border: "none", color: "#b91c1c", cursor: "pointer" }}>Remove</button><button onClick={() => setConfirmRemove(false)} style={{ background: "none", border: "none", color: "#7c3aed", cursor: "pointer" }}>Keep it</button></span>
+        ) : (
+          <button onClick={() => setConfirmRemove(true)} style={{ background: "none", border: "none", color: "#9ca3af", cursor: "pointer", fontSize: "12.5px" }}>Remove this plant</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function AddKeepSheet({ garden, today, onAdd }: { garden: Garden; today: string; onAdd: (seed: { id: string; name: string; icon: string; color: string; why?: string }, since: string) => void }) {
+  const [sel, setSel] = useState<string | null>(null);
+  const [custom, setCustom] = useState("");
+  const [since, setSince] = useState(today);
+  const taken = new Set(garden.plants.map((p) => p.id));
+  const seed = sel === "custom"
+    ? (custom.trim() ? { id: "", name: custom.trim(), icon: "🌿", color: "#8FB5A0", why: "Every day kept is yours, whatever happens next." } : null)
+    : KEEP_SEEDS.find((s) => s.id === sel) || null;
+  return (
+    <div>
+      <h2 style={h2}>Something to keep</h2>
+      <p style={lead}>For things you’re keeping from doing. It counts days kept, and a slip never sends you back to zero.</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", margin: "12px 0" }}>
+        {KEEP_SEEDS.filter((s) => !taken.has(s.id)).map((s) => <button key={s.id} aria-pressed={sel === s.id} style={chip(sel === s.id)} onClick={() => setSel(s.id)}>{s.icon} {s.name}</button>)}
+        <button aria-pressed={sel === "custom"} style={chip(sel === "custom")} onClick={() => setSel("custom")}>Something else</button>
+      </div>
+      {sel === "custom" && <input autoFocus style={S.input} placeholder="e.g. alcohol-free" value={custom} onChange={(e) => setCustom(e.target.value)} />}
+      <label style={{ display: "block", fontSize: "14px", color: "#581c87", marginTop: "14px" }}>When did you start?
+        <input type="date" max={today} value={since} onChange={(e) => setSince(e.target.value || today)} style={{ ...S.input, marginTop: "6px" }} />
+      </label>
+      <p style={{ ...S.muted, margin: "6px 0 14px" }}>Already a few days in? Pick that day. Those days count.</p>
+      <button style={{ ...solidBtn, ...(seed ? {} : { opacity: 0.4 }) }} disabled={!seed} onClick={() => seed && onAdd(seed, since)}>Plant it</button>
     </div>
   );
 }
